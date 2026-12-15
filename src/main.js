@@ -36,7 +36,7 @@ let doc = null; // { id, title, text, pos }
 let sentences = []; // { text, el, para }
 let pos = 0;
 let playing = false;
-let ctx = null, source = null, playToken = 0;
+let source = null, playToken = 0; // source: index of the sentence loaded in the player
 const audio = new Map(); // index -> Float32Array
 const pending = new Set();
 let epoch = 0, jobId = 0;
@@ -149,7 +149,7 @@ function onAudio(m) {
   pending.delete(i);
   audio.set(i, m.audio);
   genStats.audioSec += m.audio.length / 24000; genStats.ms += m.ms;
-  if (playing && i === pos && !source) playCurrent();
+  if (playing && i === pos && source === null) playCurrent();
 }
 
 function clearAudio() {
@@ -164,20 +164,70 @@ function status(t) { $('status').textContent = t; }
 
 function setPlaying(p) {
   playing = p;
-  $('icPlay').hidden = p; $('icPause').hidden = !p;
+  // SVG elements have no .hidden property, so toggle the attribute itself
+  $('icPlay').toggleAttribute('hidden', p);
+  $('icPause').toggleAttribute('hidden', !p);
   $('play').setAttribute('aria-label', p ? 'Pause' : 'Play');
   keepAwake(p);
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = p ? 'playing' : 'paused';
 }
 
+// Sentences play through one <audio> element rather than Web Audio: on iPhone
+// that plays even with the silent switch on, and shows on the lock screen.
+const player = new Audio();
+player.preload = 'auto';
+let playerUrl = null;
+let unlocked = false;
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+
+function wav(samples, leadSec) {
+  const lead = Math.round(leadSec * 24000);
+  const n = lead + samples.length;
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 24000, true); v.setUint32(28, 48000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const x = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + (lead + i) * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+function setSrc(blob) {
+  if (playerUrl) URL.revokeObjectURL(playerUrl);
+  playerUrl = URL.createObjectURL(blob);
+  player.src = playerUrl;
+}
+
+// iPhone only lets audio start from a tap; play a moment of silence during
+// the tap so later sentences may start on their own.
+function unlock() {
+  if (unlocked) return;
+  unlocked = true;
+  setSrc(wav(new Float32Array(2400), 0));
+  player.play().catch(() => { unlocked = false; });
+}
+
 function stopSource() {
   playToken++;
-  if (source) { try { source.onended = null; source.stop(); } catch {} source = null; }
+  source = null;
+  player.pause();
 }
 
 function stop() { stopSource(); setPlaying(false); }
 
-function playCurrent(delay = 0) {
+player.addEventListener('ended', () => {
+  if (source === null || !playing) return;
+  source = null;
+  setPos(pos + 1, true);
+  playCurrent();
+});
+
+function playCurrent() {
   stopSource();
   if (!playing) return;
   if (pos >= sentences.length) { setPlaying(false); status('Finished.'); return; }
@@ -185,30 +235,30 @@ function playCurrent(delay = 0) {
   const data = audio.get(pos);
   if (!data) { status('Preparing…'); return; }
   for (const k of audio.keys()) if (k < pos - 1 || k > pos + LOOKAHEAD + 1) audio.delete(k);
-  const buf = ctx.createBuffer(1, Math.max(1, data.length), 24000);
-  buf.copyToChannel(data, 0);
-  const src = ctx.createBufferSource();
-  src.buffer = buf; src.connect(ctx.destination);
+  // the pause before a sentence is baked into the audio so it never depends on timers
+  const first = pos === 0 || !sentences[pos - 1];
+  const newPara = !first && sentences[pos - 1].para !== sentences[pos].para;
+  setSrc(wav(data, first ? 0 : newPara ? 0.45 : 0.12));
+  source = pos;
   const token = playToken;
-  src.onended = () => {
-    if (token !== playToken || !playing) return;
-    source = null;
-    const endPara = sentences[pos + 1] && sentences[pos + 1].para !== sentences[pos].para;
-    setPos(pos + 1, true);
-    playCurrent(endPara ? 0.45 : 0.12);
-  };
-  source = src;
-  src.start(ctx.currentTime + delay);
+  player.play().catch((e) => {
+    if (token !== playToken) return;
+    setPlaying(false); source = null;
+    status(`Tap play again to start the sound (${e.name}).`);
+  });
   const rtf = genStats.ms ? genStats.audioSec / (genStats.ms / 1000) : 0;
   status(`Sentence ${pos + 1} of ${sentences.length}${rtf ? ` · voice runs at ${rtf.toFixed(1)}× real time` : ''}`);
 }
 
 async function play() {
   if (!sentences.length) return;
-  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state !== 'running') await ctx.resume().catch(() => {});
+  if (source !== null && source === pos && player.src && player.paused && player.currentTime > 0 && !player.ended) {
+    setPlaying(true); // resume mid-sentence
+    player.play().catch(() => {});
+    return;
+  }
+  unlock();
   setPlaying(true);
-  if (source) return; // resumed mid-sentence
   if (!ready) {
     try { await loadEngine(); } catch { return; }
     if (!playing) return;
@@ -217,16 +267,15 @@ async function play() {
   playCurrent();
 }
 
-async function pause() {
+function pause() {
   setPlaying(false);
-  if (ctx && source) await ctx.suspend().catch(() => {});
+  player.pause();
   status(`Paused at sentence ${pos + 1} of ${sentences.length}`);
 }
 
-async function jump(i) {
+function jump(i) {
   stopSource();
   setPos(i, true);
-  if (ctx && ctx.state === 'suspended') await ctx.resume().catch(() => {});
   if (playing) playCurrent(); else if (ready) fill();
 }
 
@@ -267,7 +316,7 @@ async function openFile(file) {
     ls.set('vr.speed', settings.speed);
     const cur = audio.get(pos);
     clearAudio();
-    if (cur && source) audio.set(pos, cur); // keep the sentence that is playing
+    if (cur && source !== null) audio.set(pos, cur); // keep the sentence that is playing
     fill();
   };
   $('voice').onchange = changed;
