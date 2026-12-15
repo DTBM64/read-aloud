@@ -20,7 +20,8 @@ const VOICES = [
   ['bm_george', 'George (UK, male)'], ['bm_fable', 'Fable (UK, male)'], ['bm_lewis', 'Lewis (UK, male)'],
 ];
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5];
-const LOOKAHEAD = 3;
+const LOOKAHEAD = 6;
+const REFILL = 3; // after running dry mid-document, wait for this many sentences so pauses don't repeat
 
 const SAMPLE = `Welcome. This page reads your text aloud in a natural voice, and everything happens on your phone, so nothing you load is uploaded anywhere.
 
@@ -43,6 +44,8 @@ let epoch = 0, jobId = 0;
 const jobs = new Map(); // jobId -> index
 let worker = null, ready = false, loading = null;
 let genStats = { audioSec: 0, ms: 0 };
+let engineInfo = '';
+let starved = false;
 
 /* ---------- document ---------- */
 
@@ -106,6 +109,7 @@ function loadEngine() {
         $('loadText').textContent = m.text;
       } else if (m.type === 'ready') {
         ready = true;
+        engineInfo = m.threads > 1 ? `${m.threads} cores` : '1 core';
         $('loadWrap').hidden = true;
         ls.set('vr.loaded', '1');
         resolve();
@@ -149,7 +153,12 @@ function onAudio(m) {
   pending.delete(i);
   audio.set(i, m.audio);
   genStats.audioSec += m.audio.length / 24000; genStats.ms += m.ms;
-  if (playing && i === pos && source === null) playCurrent();
+  if (playing && source === null && ready) {
+    let have = 0;
+    while (audio.has(pos + have)) have++;
+    const enough = !starved || have >= REFILL || pos + have >= sentences.length;
+    if (audio.has(pos) && enough) { starved = false; playCurrent(); }
+  }
 }
 
 function clearAudio() {
@@ -224,6 +233,7 @@ player.addEventListener('ended', () => {
   if (source === null || !playing) return;
   source = null;
   setPos(pos + 1, true);
+  if (pos < sentences.length && !audio.has(pos)) starved = true; // generation fell behind
   playCurrent();
 });
 
@@ -233,7 +243,9 @@ function playCurrent() {
   if (pos >= sentences.length) { setPlaying(false); status('Finished.'); return; }
   fill();
   const data = audio.get(pos);
-  if (!data) { status('Preparing…'); return; }
+  if (!data) {
+    status('Preparing…'); return;
+  }
   for (const k of audio.keys()) if (k < pos - 1 || k > pos + LOOKAHEAD + 1) audio.delete(k);
   // the pause before a sentence is baked into the audio so it never depends on timers
   const first = pos === 0 || !sentences[pos - 1];
@@ -247,7 +259,7 @@ function playCurrent() {
     status(`Tap play again to start the sound (${e.name}).`);
   });
   const rtf = genStats.ms ? genStats.audioSec / (genStats.ms / 1000) : 0;
-  status(`Sentence ${pos + 1} of ${sentences.length}${rtf ? ` · voice runs at ${rtf.toFixed(1)}× real time` : ''}`);
+  status(`Sentence ${pos + 1} of ${sentences.length}${rtf ? ` · voice runs at ${rtf.toFixed(1)}× real time, ${engineInfo}` : ''}`);
 }
 
 async function play() {
@@ -258,6 +270,7 @@ async function play() {
     return;
   }
   unlock();
+  starved = false;
   setPlaying(true);
   if (!ready) {
     try { await loadEngine(); } catch { return; }
@@ -275,6 +288,7 @@ function pause() {
 
 function jump(i) {
   stopSource();
+  starved = false;
   setPos(i, true);
   if (playing) playCurrent(); else if (ready) fill();
 }
@@ -382,6 +396,21 @@ async function openFile(file) {
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // The first visit isn't served by the service worker yet, so it can't use
+    // every processor core. Reload once when it takes over (before any playback).
+    if (!self.crossOriginIsolated) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        let done = false;
+        try { done = sessionStorage.getItem('vr.coi') === '1'; sessionStorage.setItem('vr.coi', '1'); } catch {}
+        if (!done && !playing && !ready && !loading) location.reload();
+      });
+      if (navigator.serviceWorker.controller) {
+        let done = false;
+        try { done = sessionStorage.getItem('vr.coi2') === '1'; sessionStorage.setItem('vr.coi2', '1'); } catch {}
+        // controlled by an older worker without the headers: reload once it updates
+        if (!done) navigator.serviceWorker.ready.then((r) => r.update()).catch(() => {});
+      }
+    }
     navigator.storage?.persist?.().catch(() => {});
   }
 

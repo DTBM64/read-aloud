@@ -36,6 +36,7 @@ async function fetchWithProgress(url, onBytes) {
 
 async function loadModel({ baseUrl, parts, total }) {
   base = baseUrl;
+  ort.env.wasm.wasmPaths = new URL('ort/', base).href;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
   let got = 0;
   const bufs = [];
@@ -52,8 +53,9 @@ async function loadModel({ baseUrl, parts, total }) {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
   });
-  // warm up the phonemiser so the first sentence is quick
-  await phonemizeText('Ready.', 'a');
+  // warm up the phonemiser and the model so the first sentence is quick
+  post({ type: 'status', text: 'Warming up the voice…' });
+  await synth('Hello, this is a short warm up.', 'af_heart', 1).catch(() => {});
 }
 
 async function getVoice(name) {
@@ -128,7 +130,7 @@ self.onmessage = (ev) => {
   if (m.type === 'cancel') { epoch = m.epoch; return; }
   queue = queue.then(async () => {
     try {
-      if (m.type === 'init') { await loadModel(m); post({ type: 'ready' }); }
+      if (m.type === 'init') { await loadModel(m); post({ type: 'ready', threads: ort.env.wasm.numThreads }); }
       else if (m.type === 'gen') {
         if (m.epoch < epoch) return;
         const t0 = performance.now();
