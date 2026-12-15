@@ -21,7 +21,7 @@ const VOICES = [
 ];
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5];
 const LOOKAHEAD = 6;
-const REFILL = 3; // after running dry mid-document, wait for this many sentences so pauses don't repeat
+const REFILL_SECS = 12;
 
 const SAMPLE = `Welcome. This page reads your text aloud in a natural voice, and everything happens on your phone, so nothing you load is uploaded anywhere.
 
@@ -46,6 +46,7 @@ let worker = null, ready = false, loading = null;
 let genStats = { audioSec: 0, ms: 0 };
 let engineInfo = '';
 let starved = false;
+let reloadWhenPaused = false;
 
 /* ---------- document ---------- */
 
@@ -154,9 +155,12 @@ function onAudio(m) {
   audio.set(i, m.audio);
   genStats.audioSec += m.audio.length / 24000; genStats.ms += m.ms;
   if (playing && source === null && ready) {
-    let have = 0;
-    while (audio.has(pos + have)) have++;
-    const enough = !starved || have >= REFILL || pos + have >= sentences.length;
+    // If the voice is generated slower than it is spoken, wait for a few
+    // seconds of buffer after running dry, so pauses don't repeat every sentence.
+    let have = 0, secs = 0;
+    while (audio.has(pos + have)) { secs += audio.get(pos + have).length / 24000; have++; }
+    const rtf = genStats.ms ? genStats.audioSec / (genStats.ms / 1000) : 0;
+    const enough = !starved || rtf >= 1.1 || secs >= REFILL_SECS || pos + have >= sentences.length;
     if (audio.has(pos) && enough) { starved = false; playCurrent(); }
   }
 }
@@ -282,6 +286,7 @@ async function play() {
 
 function pause() {
   setPlaying(false);
+  if (reloadWhenPaused) { reloadWhenPaused = false; status('Switching to the faster engine…'); setTimeout(() => location.reload(), 1000); return; }
   player.pause();
   status(`Paused at sentence ${pos + 1} of ${sentences.length}`);
 }
@@ -402,7 +407,9 @@ async function openFile(file) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         let done = false;
         try { done = sessionStorage.getItem('vr.coi') === '1'; sessionStorage.setItem('vr.coi', '1'); } catch {}
-        if (!done && !playing && !ready && !loading) location.reload();
+        if (done) return;
+        if (!playing) location.reload();
+        else reloadWhenPaused = true; // don't interrupt reading; switch at the next pause
       });
       if (navigator.serviceWorker.controller) {
         let done = false;
