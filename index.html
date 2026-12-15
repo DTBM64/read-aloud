@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Read aloud</title>
+<meta name="claude:search" content="A private read-aloud app that turns PDFs and pasted text into natural human-sounding speech using the Kokoro voice model, running entirely on the device. Open a PDF or paste text, pick a voice and speed, press play, and follow the highlighted sentence. Similar to Speechify or a text-to-speech audiobook reader.">
+<meta name="theme-color" content="#4fb3e8">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="icon" href="./icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Read aloud">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <h1>Read aloud</h1>
+    <div class="actions">
+      <button id="libBtn" class="ghost" type="button" aria-label="Library">Library</button>
+      <label class="btn" for="file">Open PDF</label>
+      <input id="file" type="file" accept="application/pdf,.pdf,text/plain,.txt,.md" hidden>
+      <button id="pasteBtn" class="btn" type="button">Paste text</button>
+    </div>
+  </div>
+  <p id="docTitle" class="doc-title">Welcome</p>
+</header>
+
+<main id="reader" class="reader" aria-live="off"></main>
+
+<footer class="player">
+  <div id="loadWrap" class="load" hidden>
+    <div class="meter"><i id="loadBar"></i></div>
+    <span id="loadText">Loading voice…</span>
+  </div>
+  <div class="track"><i id="posBar"></i></div>
+  <div class="row">
+    <button id="prev" class="round" type="button" aria-label="Previous sentence">
+      <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+    </button>
+    <button id="play" class="play" type="button" aria-label="Play">
+      <svg id="icPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      <svg id="icPause" viewBox="0 0 24 24" hidden><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+    </button>
+    <button id="next" class="round" type="button" aria-label="Next sentence">
+      <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+    </button>
+    <div class="opts">
+      <label><span>Voice</span><select id="voice"></select></label>
+      <label><span>Speed</span><select id="speed"></select></label>
+    </div>
+  </div>
+  <p id="status" class="status">Press play to start. The voice downloads once (about 110 MB).</p>
+</footer>
+
+<dialog id="pasteDlg">
+  <form method="dialog" id="pasteForm">
+    <h2>Paste text</h2>
+    <input id="pasteTitle" type="text" placeholder="Title (optional)" autocomplete="off">
+    <textarea id="pasteText" rows="10" placeholder="Paste or type what you want read aloud"></textarea>
+    <div class="dlg-actions">
+      <button value="cancel" class="ghost" type="submit">Cancel</button>
+      <button value="ok" class="btn" type="submit" id="pasteOk">Read this</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="libDlg">
+  <form method="dialog">
+    <h2>Library</h2>
+    <ul id="libList" class="lib"></ul>
+    <div class="dlg-actions"><button value="close" class="btn" type="submit">Close</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
