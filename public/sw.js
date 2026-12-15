@@ -1,5 +1,5 @@
 // Offline support: keeps the app, the voice model and the voices on the device.
-const CACHE = 'read-aloud-v1';
+const CACHE = 'read-aloud-v1'; // v2: page always revalidated
 const SHELL = ['./', './manifest.webmanifest', './icon-192.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -20,7 +20,7 @@ self.addEventListener('fetch', (e) => {
   const isPage = e.request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html');
   if (isPage) {
     // network first so updates arrive, cache when offline
-    e.respondWith(fetch(e.request).then((r) => {
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((r) => {
       const copy = r.clone(); caches.open(CACHE).then((c) => c.put('./', copy)); return r;
     }).catch(() => caches.match('./', { ignoreVary: true })));
     return;
